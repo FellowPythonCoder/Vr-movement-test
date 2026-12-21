@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monke Tag: a Gorilla Tag style VR game</title>
+<meta name="description" content="Swing your arms, push off the world and tag the other gorillas. Plays in the Quest browser (WebXR) and on desktop.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🦍</text></svg>">
+<style>
+  :root { color-scheme: dark; --ink:#eaf6ff; --glass:rgba(10,24,40,.78); --line:rgba(150,210,255,.35); --accent:#ffb347; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:#bcdcf0; overflow:hidden; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); }
+  canvas { display:block; width:100%; height:100%; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  #menu { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:20px;
+          background:radial-gradient(ellipse at 50% 40%, rgba(8,20,36,.25), rgba(8,20,36,.7)); }
+  .card { width:min(560px,100%); background:var(--glass); border:1px solid var(--line); border-radius:22px; padding:28px 28px 22px;
+          backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow:0 20px 60px rgba(0,0,0,.4); text-align:center; }
+  h1 { margin:0; font-size:clamp(34px,7vw,52px); letter-spacing:.06em; font-weight:900; text-shadow:0 3px 0 rgba(0,0,0,.35); }
+  h1 span { color:var(--accent); }
+  .sub { margin:6px 0 20px; color:#b7d3e6; }
+  .btns { display:grid; gap:12px; }
+  .btn { padding:15px 18px; border-radius:14px; border:1px solid var(--line); background:rgba(255,255,255,.07); font-weight:700; font-size:18px; transition:.15s; }
+  .btn:hover:not(:disabled) { background:rgba(255,255,255,.16); transform:translateY(-1px); }
+  .btn.primary { background:linear-gradient(135deg,#ff9f1c,#ff6b35); border-color:transparent; color:#1b0f05; }
+  .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .note { margin:10px 0 0; font-size:14px; color:#a9c6d9; min-height:1.3em; }
+  .how { margin-top:18px; text-align:left; display:grid; grid-template-columns:1fr 1fr; gap:14px; font-size:14px; line-height:1.45; color:#cfe3f1; }
+  .how b { display:block; color:#fff; margin-bottom:2px; }
+  .how div { background:rgba(255,255,255,.05); border-radius:12px; padding:10px 12px; }
+  @media (max-width:520px){ .how { grid-template-columns:1fr; } }
+  kbd { background:rgba(255,255,255,.14); border-radius:5px; padding:1px 6px; font-size:12px; }
+  .small { margin-top:12px; font-size:12px; color:#8fb0c6; }
+  #loading { text-align:center; }
+  #barwrap { height:10px; background:rgba(255,255,255,.12); border-radius:6px; overflow:hidden; margin-top:14px; }
+  #bar { height:100%; width:0; background:linear-gradient(90deg,#ffb347,#ff6b35); transition:width .15s; }
+  #menuInner { display:none; }
+  #hud { position:fixed; top:14px; left:14px; display:none; min-width:210px; padding:12px 16px; border-radius:16px; background:rgba(10,30,50,.72); border:1px solid var(--line); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); }
+  #hud.it { background:rgba(120,10,10,.75); border-color:#ff6b5e; }
+  #hTitle { font-weight:900; letter-spacing:.05em; }
+  #hL1, #hL2 { font-size:14px; color:#d5e6f3; }
+  #hBig { font-size:40px; font-weight:900; line-height:1.1; margin-top:4px; }
+  #hSmall { font-size:12px; color:#a9c6d9; }
+  #menuBtn { margin-top:8px; padding:5px 10px; font-size:12px; border-radius:8px; border:1px solid var(--line); background:rgba(255,255,255,.08); }
+  #toast { position:fixed; left:50%; top:16%; transform:translateX(-50%); font-size:clamp(24px,4.5vw,44px); font-weight:900; text-shadow:0 3px 0 rgba(0,0,0,.6), 0 0 18px rgba(0,0,0,.5); opacity:0; transition:opacity .25s; pointer-events:none; text-align:center; width:90%; }
+  #vignette { position:fixed; inset:0; pointer-events:none; opacity:0; transition:opacity .4s; background:radial-gradient(ellipse at center, transparent 55%, rgba(220,30,20,.5)); }
+  #flash { position:fixed; inset:0; pointer-events:none; opacity:0; }
+  #flash.on { opacity:.5; animation:fl .35s ease-out; } #flash.red { background:#ff2a1a; } #flash.green { background:#5dff7a; }
+  @keyframes fl { from{opacity:.55} to{opacity:0} }
+  #paused { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(5,15,25,.45); font-size:22px; font-weight:800; pointer-events:none; text-align:center; }
+  #cross { position:fixed; left:50%; top:50%; width:6px; height:6px; margin:-3px; border-radius:50%; background:rgba(255,255,255,.75); pointer-events:none; display:none; }
+  #err { position:fixed; bottom:8px; left:8px; right:8px; color:#ffb4a8; font-size:12px; white-space:pre-wrap; pointer-events:none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./lib/three/three.module.js", "three/addons/": "./lib/three/addons/" } }
+</script>
+</head>
+<body>
+<div id="menu">
+  <div class="card">
+    <h1>MONKE <span>TAG</span></h1>
+    <p class="sub">Swing your arms. Push off the world. Don’t get tagged.</p>
+
+    <div id="loading">
+      <div id="loadText">Loading gorilla…</div>
+      <div id="barwrap"><div id="bar"></div></div>
+    </div>
+
+    <div id="menuInner">
+      <div class="btns">
+        <button class="btn primary" id="vrBtn" disabled>Enter VR</button>
+        <button class="btn" id="desktopBtn">Play on desktop</button>
+        <button class="btn" id="muteBtn">Sound: on</button>
+      </div>
+      <p class="note" id="vrNote"></p>
+      <div class="how">
+        <div><b>In VR</b>Press your hands on the ground, trees and walls and pull them toward you to push yourself along. Let go to fling. Check your left wrist for the timer.</div>
+        <div><b>On desktop</b><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Shift</kbd> sprint, <kbd>Space</kbd> jump, mouse to look, <kbd>R</kbd> respawn, <kbd>M</kbd> sound.</div>
+      </div>
+      <p class="small">One gorilla is IT. Touch another gorilla to pass it on. Your score is how long you stay un-tagged. Find the mirror right behind the spawn pad.</p>
+    </div>
+  </div>
+</div>
+
+<div id="hud">
+  <div id="hTitle"></div><div id="hL1"></div><div id="hL2"></div><div id="hBig"></div><div id="hSmall"></div>
+  <button id="menuBtn">Menu</button>
+</div>
+<div id="toast"></div>
+<div id="vignette"></div>
+<div id="flash"></div>
+<div id="paused">Click the game to capture the mouse<br>(Esc releases it)</div>
+<div id="err"></div>
+
+<script>
+  window.addEventListener('error', (e) => { document.getElementById('err').textContent += (e.message || 'Error') + '\n'; });
+  window.addEventListener('unhandledrejection', (e) => { document.getElementById('err').textContent += (e.reason && e.reason.message || e.reason) + '\n'; });
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
