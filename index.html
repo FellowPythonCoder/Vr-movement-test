@@ -13,7 +13,7 @@ button:disabled{opacity:.4;cursor:default}
 </head><body>
 <div id="menu">
 <h1>Don’t let him reach you</h1>
-<p><b>Version 8</b></p>
+<p><b>Version 10</b></p>
 <p id="msg">Loading the monster…</p>
 <button id="pc" disabled>Play on PC</button>
 <button id="vr" disabled>Play in VR</button>
@@ -25,13 +25,13 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 const V=THREE.Vector3, $=id=>document.getElementById(id);
 
 // Tuning
-const HAND_R=.06, HEAD_MIN=.75, MAX_ARM=1.5, UNSTICK=1, VEL_LIMIT=.4, JUMP_MULT=1.1, MAX_JUMP=6.5, HISTORY=10;
+const HAND_R=.06, HEAD_REST=.75, MAX_ARM=1.5, UNSTICK=.6, VEL_LIMIT=.4, JUMP_MULT=1.2, MAX_JUMP=6.5, HISTORY=10;
 const WAKE=9, CATCH=1.2, SPEED=4.4, MONSTER_HEIGHT=2.1, SPAWN_Z=-18;
 const ANIM_RUN=.8 /* frame 24 at 30 fps */, ANIM_END=152/60 /* matches the pose at .8s */;
 
 const renderer=new THREE.WebGLRenderer({antialias:true});
 renderer.setSize(innerWidth,innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
-renderer.xr.enabled=true; document.body.prepend(renderer.domElement);
+renderer.xr.enabled=true; renderer.xr.setFramebufferScaleFactor(.85); document.body.prepend(renderer.domElement);
 const scene=new THREE.Scene(), world=new THREE.Group(), rig=new THREE.Group();
 scene.background=new THREE.Color(0x000000); scene.fog=new THREE.Fog(0x030200,2,17);
 scene.add(world,rig);
@@ -113,8 +113,9 @@ function collide(){
 }
 
 // head flashlight
-const torch=new THREE.SpotLight(0xffdc90,45,24,.43,.6,1.6);
-torch.target.position.set(0,.22,-1); camera.add(torch,torch.target);
+const torch=new THREE.SpotLight(0xffdc90,42,28,.7,.6,1.5);
+scene.add(torch,torch.target);
+function aimTorch(){camera.getWorldPosition(torch.position);camera.getWorldDirection(torch.target.position).add(torch.position);torch.target.updateMatrixWorld();}
 const faceLight=new THREE.PointLight(0xffc8b8,0,6,1.2); scene.add(faceLight);
 
 // Sound, all synthesized
@@ -210,73 +211,30 @@ const hands=[0,1].map(i=>{
   return h;
 });
 
-// Player model: gorilla.glb with slimmed, jointed arms, strand fur and leathery skin
-const shells=[];
-function furUp(mesh,geo,dom,bones){
-  const P=geo.attributes.position, amt=new Float32Array(P.count), v=new V(), k=new V().setFromMatrixScale(mesh.bindMatrix).x;
-  const head=new V().setFromMatrixPosition(mesh.skeleton.boneInverses[bones.findIndex(b=>b.name=='Head')].clone().invert());
-  for(let i=0;i<P.count;i++){
-    const n=bones[dom[i]].name; v.fromBufferAttribute(P,i).applyMatrix4(mesh.bindMatrix).sub(head);
-    const bare=/Hand|Thumb|Middle|Outer/.test(n)||(n=='Head'&&v.z>.07&&v.y<.17&&Math.abs(v.x)<.13)||(n=='Spine'&&v.z>.11&&Math.abs(v.x)<.12);
-    amt[i]=bare?0:1;
-  }
-  geo.setAttribute('furAmt',new THREE.BufferAttribute(amt,1));
-  const map=mesh.material.map;
-  const coat=layer=>{
-    const m=new THREE.MeshStandardMaterial({map,roughness:layer?.95:.6});
-    m.onBeforeCompile=sh=>{
-      sh.uniforms.lay={value:layer}; sh.uniforms.k={value:k};
-      sh.vertexShader='attribute float furAmt;uniform float lay,k;varying vec3 fp;varying float fa;\n'+sh.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-      fp=position*k; fa=furAmt; transformed+=normalize(objectNormal)*furAmt*lay*.028/k;
-      transformed.y-=furAmt*lay*lay*.01/k;`);
-      sh.fragmentShader=`uniform float lay;varying vec3 fp;varying float fa;
-      float hf(vec3 p){return fract(sin(dot(p,vec3(12.99,78.23,37.71)))*43758.55);}\n`+sh.fragmentShader.replace('#include <map_fragment>',`
-      float strand=hf(floor(fp*360.)), clump=hf(floor(fp*55.)), grain=hf(floor(fp*700.));
-      if(lay>0.&&(fa<.6||strand<lay*.8+clump*.15))discard;
-      float lum=dot(texture2D(map,vMapUv).rgb,vec3(.33));
-      vec3 hide=vec3(.042,.028,.022)*smoothstep(.05,.7,lum)*(.75+.5*hf(floor(fp*190.)))+vec3(.004);
-      vec3 hair=mix(vec3(.018,.011,.007),vec3(.13,.082,.05),lay*(.4+strand*.6))*(.6+clump*.7+grain*.2)*smoothstep(.05,.5,lum);
-      diffuseColor.rgb=fa<.6?hide:hair;`);
-    };
-    m.customProgramCacheKey=()=>'coat'; return m;
-  };
-  mesh.material=coat(0);
-  for(let i=1;i<=10;i++){
-    const c=new THREE.SkinnedMesh(geo,coat(i/10)); c.bind(mesh.skeleton,mesh.bindMatrix); c.frustumCulled=false;
-    c.position.copy(mesh.position); c.quaternion.copy(mesh.quaternion); c.scale.copy(mesh.scale); mesh.parent.add(c); shells.push(c);
-  }
-}
+// Player model: your gorilla, with its own texture
 let ape,rigs=[],headB;
 const UP=new V(0,1,0), Q=()=>new THREE.Quaternion(), wpos=o=>o.getWorldPosition(new V()), wq=o=>o.getWorldQuaternion(Q());
-new GLTFLoader().load('gorilla.glb',g=>{
-  const model=g.scene; let skin; model.traverse(o=>{if(o.isSkinnedMesh)skin=o;});
-  skin.frustumCulled=false; model.updateMatrixWorld(true);
-  const bones=skin.skeleton.bones, id=n=>bones.findIndex(b=>b.name==n);
-  const bind=skin.skeleton.boneInverses.map(m=>new V().setFromMatrixPosition(m.clone().invert()));
-  // slim the arms: pull each arm vertex toward its bone
-  const geo=skin.geometry,P=geo.attributes.position,J=geo.attributes.skinIndex,W=geo.attributes.skinWeight;
-  const segs=['L','R'].flatMap(s=>[[id('UpperArm'+s),id('Forearm'+s),.55],[id('Forearm'+s),id('Hand'+s),.55]]);
-  const inv=skin.bindMatrix.clone().invert(), v=new V(), dom=[];
-  for(let i=0;i<P.count;i++){
-    let best=0,bw=-1; for(let k=0;k<4;k++)if(W.getComponent(i,k)>bw){bw=W.getComponent(i,k);best=J.getComponent(i,k);} dom.push(best);
-    v.fromBufferAttribute(P,i).applyMatrix4(skin.bindMatrix);
-    for(const [a,b,f] of segs){
-      let w=0; for(let k=0;k<4;k++)if(J.getComponent(i,k)==a)w+=W.getComponent(i,k);
-      if(!w)continue;
-      const c=new THREE.Line3(bind[a],bind[b]).closestPointToPoint(v,true,new V()); v.lerp(c,(1-f)*Math.min(1,w*1.3));
-    }
-    v.applyMatrix4(inv); P.setXYZ(i,v.x,v.y,v.z);
-  }
-  geo.computeVertexNormals();
-  furUp(skin,geo,dom,bones);
-  // live body
-  ape=new THREE.Group(); ape.add(model); model.rotation.y=Math.PI; ape.scale.setScalar(1.1); world.add(ape);
-  const b=n=>model.getObjectByName(n); headB=b('Head'); ape.updateMatrixWorld(true);
-  rigs=['L','R'].map(s=>{
-    const u=b('UpperArm'+s),f=b('Forearm'+s),h=b('Hand'+s), k=s=='L'?-1:1;
+new GLTFLoader().load('gorilla.glb?v=10',g=>{
+  const model=g.scene, meshes=[]; model.traverse(o=>{if(o.isSkinnedMesh){o.frustumCulled=false;o.material.color.multiplyScalar(.45);meshes.push(o);}});
+  const b=n=>{let f;model.traverse(o=>{if(o.isBone&&o.name.startsWith(n))f=f||o;});return f;};
+  model.updateMatrixWorld(true);
+  // stand him up: find his own up and forward directions from the skeleton
+  const up=wpos(b('neck')).sub(wpos(b('spine'))).normalize(), fwd=wpos(b('eye_L')).add(wpos(b('eye_R'))).multiplyScalar(.5).sub(wpos(b('head')));
+  fwd.addScaledVector(up,-fwd.dot(up)).normalize();
+  const back=fwd.clone().negate(), turn=Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(up.clone().cross(back),up,back)).invert();
+  const mid=wpos(b('upperarm_L')).add(wpos(b('upperarm_R'))).multiplyScalar(.5);
+  const holder=new THREE.Group(); holder.add(model); holder.quaternion.copy(turn); holder.position.copy(mid.applyQuaternion(turn).negate()).z+=.06;
+  ape=new THREE.Group(); ape.add(holder); ape.scale.setScalar(.8); world.add(ape); ape.updateMatrixWorld(true);
+  headB=b('head');
+  rigs=['L','R'].map(side=>{
+    const u=b('upperarm_'+side),f=b('lowerarm_'+side),h=b('hand_'+side), k=side=='L'?-1:1;
     // map the controller to the hand: fingers forward, palm inward
+    const index=wpos(b('index1_'+side)), little=wpos(b('pinkie1_'+side));
+    const fingers=index.clone().add(little).multiplyScalar(.5).sub(wpos(h)).normalize(), palm=fingers.clone().cross(index.sub(little)).normalize();
+    if(palm.x*k>0)palm.negate();
     const basis=(a,p)=>new THREE.Matrix4().makeBasis(a,p,a.clone().cross(p));
-    const map=Q().setFromRotationMatrix(basis(new V(0,0,-1),new V(-k,0,0)).multiply(basis(new V(k,0,0),new V(0,-1,0)).invert()));
+    const map=Q().setFromRotationMatrix(basis(new V(0,0,-1),new V(-k,0,0)).multiply(basis(fingers,palm).invert()));
+    h.scale.multiplyScalar(.75);
     return {u,f,h,k,map,rest:[u,f,h].map(o=>[o.position.clone(),o.quaternion.clone()]),hq:wq(h),l1:wpos(u).distanceTo(wpos(f)),l2:wpos(f).distanceTo(wpos(h))};
   });
 },undefined,()=>$('msg').textContent='Missing gorilla.glb');
@@ -285,7 +243,6 @@ const setWorld=(o,q)=>{o.quaternion.copy(wq(o.parent).invert().multiply(q));o.up
 const aim=(o,child,to)=>{const from=wpos(o),q=Q().setFromUnitVectors(wpos(child).sub(from).normalize(),to.clone().sub(from).normalize());setWorld(o,q.multiply(wq(o)));};
 function drawBody(){
   if(!ape)return;
-  shells.forEach((c,i)=>c.visible=!renderer.xr.isPresenting||i%2==1);
   const h=headPos(), d=camera.getWorldDirection(new V()), a=Math.atan2(-d.x,-d.z), yawQ=Q().setFromAxisAngle(UP,a);
   ape.position.set(0,-.4,.2).applyQuaternion(yawQ).add(h); ape.rotation.y=a; headB.scale.setScalar(.001);
   hands.forEach(hd=>{
@@ -325,7 +282,7 @@ function handTarget(h,head,dt){
   let p;
   if(renderer.xr.isPresenting){
     if(!h.ok)return head.clone().add(new V(h.side=='left'?-.3:.3,-.3,-.2));
-    p=h.grip.getWorldPosition(new V());
+    p=h.grip.getWorldPosition(new V()).sub(head).multiplyScalar(1.3).add(head); // longer reach
   }else{
     const sx=h.side=='left'?-.32:.32;
     let fx=(keys.KeyD?1:0)-(keys.KeyA?1:0), fz=(keys.KeyS?1:0)-(keys.KeyW?1:0);
@@ -347,6 +304,7 @@ function handTarget(h,head,dt){
 }
 
 // Port of GorillaLocomotion Player.cs for flat ground
+let HEAD_MIN=.75;
 const vel=new V(), history=Array.from({length:HISTORY},()=>new V()), avg=new V(), lastRig=new V();
 let hi=0, grounded=false;
 function cast(from,to,slide){ // hand sphere against the floor
@@ -357,13 +315,14 @@ function cast(from,to,slide){ // hand sphere against the floor
   return hit;
 }
 function move(dt){
+  HEAD_MIN=renderer.xr.isPresenting?1:HEAD_REST;
   let head=headPos();
   const move=new V(), now=[];
   hands.forEach(h=>{
     const cur=handTarget(h,head,dt);
     if(h.fresh){h.last.copy(cur);h.fresh=false;}
     const to=cur.clone(); to.y-=2*9.8*dt*dt;
-    const hit=cast(h.last,to,.001);
+    const hit=cast(h.last,to,.1);
     if(hit){move.add((h.touch?h.last:hit).clone().sub(cur));vel.set(0,0,0);}
     now.push(!!hit);
   });
@@ -378,12 +337,12 @@ function move(dt){
   grounded=false;
   if(head.y<=HEAD_MIN){
     rig.position.y+=HEAD_MIN-head.y; vel.y=Math.max(0,vel.y);
-    const f=Math.exp(-8*dt); vel.x*=f; vel.z*=f; grounded=true; head=headPos();
+    const f=Math.exp(-2.5*dt); vel.x*=f; vel.z*=f; grounded=true; head=headPos();
   }
   collide(); head=headPos();
   hands.forEach((h,i)=>{
     const cur=handTarget(h,head,dt);
-    const hit=cast(h.last,cur,both?.03:.001);
+    const hit=cast(h.last,cur,both?.18:.1);
     h.last.copy(hit||cur); now[i]=now[i]||!!hit;
     if(now[i]&&cur.distanceTo(h.last)>UNSTICK){h.last.copy(cur);now[i]=false;}
     if(now[i]&&!h.touch)play(snd.tap,.45,h.side=='left'?-.4:.4); h.touch=now[i]; if(now[i])grounded=true;
@@ -464,12 +423,12 @@ function updateMonster(dt){
     beat=THREE.MathUtils.clamp(dist/14,.35,1.1);
     voice('sine',70,35,.14,.7); voice('sine',60,30,.14,.45,0,.16);
   }
-  torch.intensity=state!='idle'&&dist<7&&Math.random()<.09?4:45; // flashlight stutters when he is close
+  torch.intensity=state!='idle'&&dist<7&&Math.random()<.09?4:42; // flashlight stutters when he is close
   if(dist<CATCH&&head.y<3){caught=true;catchT=0;quad.visible=true;torch.intensity=0;play(snd.scream,1.2);ripped=false;showBody(false);}
 }
 
 // Caught: a live view of his face, blurred, then black
-const rt=new THREE.WebGLRenderTarget(1024,1024);
+const rt=new THREE.WebGLRenderTarget(512,512,{generateMipmaps:true,minFilter:THREE.LinearMipmapLinearFilter});
 const snap=new THREE.PerspectiveCamera(75,1,.05,100);
 function deathText(){
   const c=document.createElement('canvas'); c.width=1024; c.height=384;
@@ -477,21 +436,38 @@ function deathText(){
   x.fillText('HE GOT YOU',512,192,1000);
   const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace; return t;
 }
+// blood splatter, painted once instead of being calculated every frame
+function splatTex(){
+  const c=document.createElement('canvas'); c.width=c.height=1024; const x=c.getContext('2d');
+  const dot=(a,b,q)=>{x.beginPath();x.arc(a,b,q,0,7);x.fill();};
+  for(let i=0;i<22;i++){
+    let a,b; do{a=Math.random()*1024;b=Math.random()*1024;}while(Math.hypot(a-512,b-512)<230);
+    const q=i<9?28+Math.random()*45:8+Math.random()*14;
+    x.fillStyle=`rgba(${70+Math.random()*70},0,0,.93)`; dot(a,b,q);
+    for(let k=0;k<14;k++){const t=Math.random()*7,d=q*(.8+Math.random()*.4);dot(a+Math.cos(t)*d,b+Math.sin(t)*d,q*(.1+Math.random()*.25));}
+    for(let k=0;k<10;k++){const t=Math.random()*7,d=q*(1.5+Math.random()*1.8);dot(a+Math.cos(t)*d,b+Math.sin(t)*d,1+Math.random()*q*.1);}
+    if(i<9){const l=q*(1+Math.random()*3);x.fillRect(a-q*.1,b,q*.2,l);dot(a,b+l,q*.17);}
+  }
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace; return t;
+}
+// compile everything for the death camera ahead of time, so dying does not freeze the headset
+function warmUp(){
+  const xr=renderer.xr.enabled; renderer.xr.enabled=false;
+  snap.position.copy(headPos()); snap.lookAt(monster.position.x,1.5,monster.position.z);
+  quad.visible=false; renderer.setRenderTarget(rt); renderer.render(scene,snap); renderer.setRenderTarget(null);
+  quad.visible=true; renderer.compile(scene,camera); quad.visible=false; renderer.xr.enabled=xr;
+}
 const blurMat=new THREE.ShaderMaterial({depthTest:false,depthWrite:false,fog:false,
-  uniforms:{map:{value:rt.texture},words:{value:deathText()},blur:{value:0},dark:{value:0},red:{value:0},splat:{value:0},show:{value:0}},
+  uniforms:{map:{value:rt.texture},words:{value:deathText()},splats:{value:splatTex()},blur:{value:0},dark:{value:0},red:{value:0},splat:{value:0},show:{value:0}},
   vertexShader:'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader:`uniform sampler2D map,words;uniform float blur,dark,red,show,splat;varying vec2 u;
-  void main(){vec2 d=u-.5;float edge=length(d);vec3 c=vec3(0.);
-  for(int i=0;i<48;i++){float f=float(i),r=sqrt((f+.5)/48.)*blur,a=f*2.39996;
-   vec2 p=u+r*vec2(cos(a),sin(a))-d*blur*f/48.*2.;
-   c+=vec3(texture2D(map,p+d*blur*.6).r,texture2D(map,p).g,texture2D(map,p-d*blur*.6).b);}
-  c/=48.;c=mix(c,vec3(dot(c,vec3(.6))*1.4,0.,0.),red);
-  for(int i=0;i<60;i++){float f=float(i);vec2 q=fract(sin(vec2(f*12.9,f*78.2))*437.5),o=u-q;
-   o.y*=o.y<0.?.3:1.;float an=atan(o.y,o.x),wob=1.+.14*sin(an*3.+f)+.1*sin(an*5.+f*2.)+.07*sin(an*11.);
-   float s=splat*(i<14?.02+.045*fract(q.x*7.):.003+.01*fract(q.y*9.))*wob;
-   c=mix(c,vec3(.13,0.,0.)*(.6+fract(q.x*3.)),(1.-smoothstep(s*.8,s+.001,length(o)))*step(.17,length(q-.5))*.95);}
+  fragmentShader:`uniform sampler2D map,words,splats;uniform float blur,dark,red,show,splat;varying vec2 u;
+  void main(){vec2 d=u-.5;float edge=length(d),lod=log2(1.+blur*180.);vec3 c=vec3(0.);
+  for(int i=0;i<8;i++){float f=float(i),a=f*2.39996;
+   c+=textureLod(map,u+sqrt((f+.5)/8.)*blur*vec2(cos(a),sin(a))-d*blur*f/8.,lod).rgb;}
+  c/=8.;c=mix(c,vec3(dot(c,vec3(.6))*1.4,0.,0.),red);
+  vec4 b=texture2D(splats,d/(.85+.15*min(splat,1.))+.5);c=mix(c,b.rgb,b.a*min(splat,1.));
   c*=(1.-smoothstep(.2,.65,edge)*red)*(1.-dark);
-  vec2 t=(u-.5)*vec2(2.2,6.)+.5;
+  vec2 t=d*vec2(2.2,6.)+.5;
   if(t.x>0.&&t.x<1.&&t.y>0.&&t.y<1.)c+=texture2D(words,t).rgb*show;
   gl_FragColor=vec4(c,1.);
   #include <colorspace_fragment>
@@ -528,7 +504,7 @@ function caughtFrame(dt){
 }
 
 function reset(){
-  caught=false; showBody(true); faceLight.intensity=0; torch.intensity=45; beat=0; quad.visible=false; world.visible=true; state='idle'; animT=0;
+  caught=false; showBody(true); faceLight.intensity=0; torch.intensity=42; beat=0; quad.visible=false; world.visible=true; state='idle'; animT=0;
   monster.position.set(0,0,SPAWN_Z); monster.rotation.y=0; pose();
   rig.position.set(0,0,0); rig.rotation.y=0; yaw=pitch=0; jumpT=1;
   if(!renderer.xr.isPresenting){camera.position.set(0,1.6,0);camera.rotation.set(0,0,0);}
@@ -565,11 +541,11 @@ renderer.setAnimationLoop(()=>{
       move(dt); drawBody(); updateMonster(dt);
     }
   }
-  flicker(dt);
+  flicker(dt); if(xr)renderer.xr.updateCamera(camera); rig.updateMatrixWorld(true); aimTorch();
   renderer.render(scene,camera);
 });
 
-$('pc').onclick=()=>{startAudio();playing=true;renderer.domElement.requestPointerLock();};
+$('pc').onclick=()=>{startAudio();warmUp();playing=true;renderer.domElement.requestPointerLock();};
 document.addEventListener('pointerlockchange',()=>{
   if(renderer.xr.isPresenting)return;
   $('menu').style.display=document.pointerLockElement?'none':'grid';
@@ -581,7 +557,7 @@ $('vr').onclick=async()=>{
   try{
     const s=await navigator.xr.requestSession('immersive-vr',{requiredFeatures:['local-floor']});
     await renderer.xr.setSession(s);
-    playing=true; $('menu').style.display='none'; setTimeout(reset,300);
+    playing=true; $('menu').style.display='none'; setTimeout(()=>{reset();warmUp();},600);
     s.addEventListener('end',()=>{$('menu').style.display='grid';playing=false;hands.forEach(h=>h.ok=false);
       ac.suspend();reset();camera.fov=75;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();});
   }catch(e){$('msg').textContent='VR could not start: '+e.message;}
