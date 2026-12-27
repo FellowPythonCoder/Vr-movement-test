@@ -13,7 +13,7 @@ button:disabled{opacity:.4;cursor:default}
 </head><body>
 <div id="menu">
 <h1>Don’t let him reach you</h1>
-<p><b>Version 10</b></p>
+<p><b>Version 11</b></p>
 <p id="msg">Loading the monster…</p>
 <button id="pc" disabled>Play on PC</button>
 <button id="vr" disabled>Play in VR</button>
@@ -25,7 +25,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 const V=THREE.Vector3, $=id=>document.getElementById(id);
 
 // Tuning
-const HAND_R=.06, HEAD_REST=.75, MAX_ARM=1.5, UNSTICK=.6, VEL_LIMIT=.4, JUMP_MULT=1.2, MAX_JUMP=6.5, HISTORY=10;
+const HAND_R=.06, HEAD_REST=.62, MAX_ARM=1.5, UNSTICK=.6, VEL_LIMIT=.4, JUMP_MULT=1.2, MAX_JUMP=6.5, HISTORY=10;
 const WAKE=9, CATCH=1.2, SPEED=4.4, MONSTER_HEIGHT=2.1, SPAWN_Z=-18;
 const ANIM_RUN=.8 /* frame 24 at 30 fps */, ANIM_END=152/60 /* matches the pose at .8s */;
 
@@ -214,7 +214,7 @@ const hands=[0,1].map(i=>{
 // Player model: your gorilla, with its own texture
 let ape,rigs=[],headB;
 const UP=new V(0,1,0), Q=()=>new THREE.Quaternion(), wpos=o=>o.getWorldPosition(new V()), wq=o=>o.getWorldQuaternion(Q());
-new GLTFLoader().load('gorilla.glb?v=10',g=>{
+new GLTFLoader().load('gorilla.glb?v=11',g=>{
   const model=g.scene, meshes=[]; model.traverse(o=>{if(o.isSkinnedMesh){o.frustumCulled=false;o.material.color.multiplyScalar(.45);meshes.push(o);}});
   const b=n=>{let f;model.traverse(o=>{if(o.isBone&&o.name.startsWith(n))f=f||o;});return f;};
   model.updateMatrixWorld(true);
@@ -226,6 +226,19 @@ new GLTFLoader().load('gorilla.glb?v=10',g=>{
   const holder=new THREE.Group(); holder.add(model); holder.quaternion.copy(turn); holder.position.copy(mid.applyQuaternion(turn).negate()).z+=.06;
   ape=new THREE.Group(); ape.add(holder); ape.scale.setScalar(.8); world.add(ape); ape.updateMatrixWorld(true);
   headB=b('head');
+  for(const m of meshes){
+    const bones=m.skeleton.bones, torso=bones.map(o=>/^(_rootJoint|spine)/.test(o.name));
+    const P=m.geometry.attributes.position, J=m.geometry.attributes.skinIndex, W=m.geometry.attributes.skinWeight;
+    const chest=new V().setFromMatrixPosition(m.skeleton.boneInverses[bones.indexOf(b('shoulder_L'))].clone().invert())
+      .add(new V().setFromMatrixPosition(m.skeleton.boneInverses[bones.indexOf(b('shoulder_R'))].clone().invert())).multiplyScalar(.5);
+    const inv=m.bindMatrix.clone().invert(), v=new V();
+    for(let i=0;i<P.count;i++){
+      let w=0; for(let k=0;k<4;k++)if(torso[J.getComponent(i,k)])w+=W.getComponent(i,k);
+      if(!w)continue;
+      v.fromBufferAttribute(P,i).applyMatrix4(m.bindMatrix).lerp(chest,.45*Math.min(w,1)).applyMatrix4(inv); P.setXYZ(i,v.x,v.y,v.z);
+    }
+    m.geometry.computeVertexNormals();
+  }
   rigs=['L','R'].map(side=>{
     const u=b('upperarm_'+side),f=b('lowerarm_'+side),h=b('hand_'+side), k=side=='L'?-1:1;
     // map the controller to the hand: fingers forward, palm inward
@@ -282,7 +295,7 @@ function handTarget(h,head,dt){
   let p;
   if(renderer.xr.isPresenting){
     if(!h.ok)return head.clone().add(new V(h.side=='left'?-.3:.3,-.3,-.2));
-    p=h.grip.getWorldPosition(new V()).sub(head).multiplyScalar(1.3).add(head); // longer reach
+    p=h.grip.getWorldPosition(new V()).sub(head).multiplyScalar(1.45).add(head); // longer reach
   }else{
     const sx=h.side=='left'?-.32:.32;
     let fx=(keys.KeyD?1:0)-(keys.KeyA?1:0), fz=(keys.KeyS?1:0)-(keys.KeyW?1:0);
@@ -315,7 +328,7 @@ function cast(from,to,slide){ // hand sphere against the floor
   return hit;
 }
 function move(dt){
-  HEAD_MIN=renderer.xr.isPresenting?1:HEAD_REST;
+  HEAD_MIN=renderer.xr.isPresenting?.6:HEAD_REST;
   let head=headPos();
   const move=new V(), now=[];
   hands.forEach(h=>{
@@ -454,7 +467,7 @@ function splatTex(){
 function warmUp(){
   const xr=renderer.xr.enabled; renderer.xr.enabled=false;
   snap.position.copy(headPos()); snap.lookAt(monster.position.x,1.5,monster.position.z);
-  quad.visible=false; renderer.setRenderTarget(rt); renderer.render(scene,snap); renderer.setRenderTarget(null);
+  quad.visible=false; const prev=renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(scene,snap); renderer.setRenderTarget(prev);
   quad.visible=true; renderer.compile(scene,camera); quad.visible=false; renderer.xr.enabled=xr;
 }
 const blurMat=new THREE.ShaderMaterial({depthTest:false,depthWrite:false,fog:false,
@@ -497,8 +510,8 @@ function caughtFrame(dt){
   u.blur.value=.075*ss(catchT,1.2,2.8); u.red.value=.7*ss(catchT,.9,2.4); u.splat.value=ss(catchT,1,1.2)+ss(catchT,1.2,2.8)*.35;
   u.dark.value=ss(catchT,2.8,3.4); u.show.value=ss(catchT,3.5,3.8)*(1-ss(catchT,4.4,4.8));
   quad.visible=false; world.visible=true; renderer.xr.enabled=false;
-  renderer.setRenderTarget(rt); renderer.render(scene,snap);
-  renderer.setRenderTarget(null); renderer.xr.enabled=true;
+  const prev=renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(scene,snap);
+  renderer.setRenderTarget(prev); renderer.xr.enabled=true;
   quad.visible=true; world.visible=false;
   if(catchT>5)reset();
 }
