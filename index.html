@@ -13,8 +13,9 @@ button:disabled{opacity:.4;cursor:default}
 </head><body>
 <div id="menu">
 <h1>Don’t let him reach you</h1>
-<p><b>Version 13: two levels</b></p>
+<p><b>Version 14: level select</b></p>
 <p id="msg">Loading the monster…</p>
+<p style="margin:0">Test level: <button id="l1">Level 1</button> <button id="l2">Level 2</button></p>
 <button id="pc" disabled>Play on PC</button>
 <button id="vr" disabled>Play in VR</button>
 <p>PC: mouse looks, WASD moves your arms, Shift swings faster, Space jumps, Esc frees the mouse.<br>VR: push off the ground with your hands. Right stick turns.</p>
@@ -156,7 +157,7 @@ new GLTFLoader().load('maze.glb',g=>{
   let far=0,mid=0; let best=0; d.forEach((v,i)=>{if(v<0)return;const q=cellPos(grid,i).distanceTo(spawn);if(q>best){best=q;far=i;}});
   d.forEach((v,i)=>{if(Math.abs(v-d[far]*.45)<Math.abs(d[mid]-d[far]*.45))mid=i;});
   levels[2]={g:grid,spawn,mon:cellPos(grid,mid),exit:cellPos(grid,far)};
-  if(START==2&&mixer)setLevel(2);
+  if(picked==2&&mixer)setLevel(2);
 },undefined,()=>$('msg').textContent='Missing maze.glb');
 function door(color,text){
   const d=new THREE.Group(), glow=new THREE.MeshBasicMaterial({color}), frame=mat(0x2a2218); world.add(d);
@@ -475,7 +476,7 @@ new GLTFLoader().load('Final.glb',g=>{
     const base=toe.parent.getWorldPosition(new V()), d=toe.getWorldPosition(new V()).sub(base);
     if(Math.hypot(d.x,d.z)>.001)model.rotation.y-=Math.atan2(d.x,d.z);
   }
-  reset(); if(START==2)setLevel(2); $('msg').textContent='Wear headphones. Find the green EXIT door. Push off walls to escape.';
+  reset(); if(picked==2)setLevel(2); $('msg').textContent='Wear headphones. Find the green EXIT door. Push off walls to escape.';
   $('pc').disabled=false;
   navigator.xr?.isSessionSupported('immersive-vr').then(ok=>{$('vr').disabled=!ok;if(!ok)$('vr').textContent='No VR headset found';});
   if(!navigator.xr)$('vr').textContent='VR not supported in this browser';
@@ -712,6 +713,20 @@ function checkExit(){
   else if(level==2){setLevel(1);banner='YOU ESCAPED!';bannerT=5;}
 }
 
+// level selector for testing: menu buttons, keys 1 and 2, or the A button on the right VR controller
+let picked=START, aHeld=false;
+function pick(n){
+  picked=n; if(mixer&&levels[n])setLevel(n);
+  for(const k of [1,2]){const b=$('l'+k);b.style.background=k==n?'#2f6b4a':'';b.textContent='Level '+k+(k==n?' ✓':'');}
+}
+$('l1').onclick=()=>pick(1); $('l2').onclick=()=>pick(2); pick(START==2?2:1);
+addEventListener('keydown',e=>{if(e.code=='Digit1')pick(1);if(e.code=='Digit2')pick(2);});
+function vrSwitch(){
+  const a=!!hands.find(h=>h.side=='right')?.pad?.buttons[4]?.pressed;
+  if(a&&!aHeld&&!caught)pick(level==1?2:1);
+  aHeld=a;
+}
+
 const clock=new THREE.Clock();
 renderer.setAnimationLoop(()=>{
   const dt=Math.min(clock.getDelta(),1/30)||.001, xr=renderer.xr.isPresenting;
@@ -720,7 +735,7 @@ renderer.setAnimationLoop(()=>{
   if(playing&&(xr||document.pointerLockElement)){
     if(caught)caughtFrame(dt);
     else{
-      if(xr)snapTurn();
+      if(xr){snapTurn();vrSwitch();}
       else{
         camera.rotation.set(pitch,yaw,0);
         phase=(phase+dt*(keys.ShiftLeft?2.8:1.9))%1; if(jumpT<1)jumpT+=dt/.28;
