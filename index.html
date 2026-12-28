@@ -13,7 +13,7 @@ button:disabled{opacity:.4;cursor:default}
 </head><body>
 <div id="menu">
 <h1>Don’t let him reach you</h1>
-<p><b>Version 14: level select</b></p>
+<p><b>Version 15: music</b></p>
 <p id="msg">Loading the monster…</p>
 <p style="margin:0">Test level: <button id="l1">Level 1</button> <button id="l2">Level 2</button></p>
 <button id="pc" disabled>Play on PC</button>
@@ -202,6 +202,7 @@ function startAudio(){
   const d=noise.getChannelData(0); for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
   bakeAll();
   for(const n of ['growl','roar','scream'])loadSound(n);
+  loadSound('music').then(()=>{if(!snd.music)return;const m=ac.createBufferSource(),v=ac.createGain();m.buffer=snd.music;m.loop=true;v.gain.value=.4;m.connect(v).connect(out);m.start();});
   // low dread drone
   for(const f of [41,43.5,87]){const o=ac.createOscillator(),g=ac.createGain();o.type=f>80?'sine':'triangle';o.frequency.value=f;g.gain.value=.05;o.connect(g).connect(out);o.start();}
 }
@@ -665,7 +666,7 @@ function creep(){ // he is suddenly closer along the route to you
 }
 function scare(dt){
   if(blackout>0){
-    blackout-=dt; torch.intensity=0; lightMat.color.setScalar(0); lamps.forEach(l=>l.light.intensity=0);
+    blackout-=dt; torch.intensity=10; lightMat.color.setScalar(.06); lamps.forEach(l=>l.light.intensity=.6);
     if(blackout<=0){torch.intensity=42; play(snd.growl,.9,0,.8); voice('sawtooth',1500,1420,.9,.07); voice('sawtooth',1590,1500,.9,.07); rumble(.8,300);}
     return;
   }
